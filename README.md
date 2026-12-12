@@ -5,7 +5,7 @@ The cursor jumps immediately. Typing clears the trail.
 
 ![White block cursor moving through Emacs Lisp](demo/preview.gif)
 
-[Watch at 60 fps](demo/preview.mp4)
+[Watch at 60 fps](demo/preview.mp4) · [Solid vs. faded at quarter speed](demo/fade.mp4)
 
 ## Try it
 
@@ -27,6 +27,8 @@ On Guix, `guix build -f guix.scm` builds and tests the package with
 (trail-mode 1)
 ```
 
-Toggle with `M-x trail-mode`. For spring motion, set `trail-style` to `'neovide`.
+Toggle with `M-x trail-mode`. The Kitty tail fades by default (`trail-fade`
+is 0.85). Set `(setq trail-fade 0)` for a solid trail or `(setq trail-fade 1)`
+for a transparent tip. For spring motion, set `trail-style` to `'neovide`.
 
 GPL-3.0-or-later · [Neovide attribution](prototype/trail/LICENSE.neovide)

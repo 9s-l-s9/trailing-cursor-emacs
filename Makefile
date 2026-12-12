@@ -31,7 +31,7 @@ clean:
 .PHONY: dist
 dist: check
 	tar -czf trail-0.1.tar.gz --transform='s,^,trail-0.1/,' \
-	  Makefile guix.scm COPYING README.md trail.el trail-native.c demo/preview.gif demo/preview.mp4 \
+	  Makefile guix.scm COPYING README.md trail.el trail-native.c demo/preview.gif demo/preview.mp4 demo/fade.mp4 demo/fade.gif \
 	  $(addprefix $(MODEL)/,trail_anim.c trail_anim.h oracle_check.c LICENSE.neovide) \
 	  $(addprefix harness/,region.c compare.el preview.el typing.el keys.el lifecycle.el smoke.el smoke.py verify.el verify.py record.sh) \
 	  research/reference/specification.md research/reference/sim/neovide_trail.py \

@@ -12,7 +12,7 @@
 
 (declare-function trail--start "trail-native" (title))
 (declare-function trail--move "trail-native"
-    (x y width height cursor bar duration short-duration strength kitty))
+    (x y width height cursor bar duration short-duration strength kitty &optional fade))
 (declare-function trail--freeze "trail-native" ())
 (declare-function trail--thaw "trail-native" ())
 (declare-function trail--save-cell "trail-native" (x y width height))
@@ -28,6 +28,12 @@
 Kitty shows the destination immediately and moves both edges of the trail.
 Neovide stretches the cursor using damped springs."
   :type '(choice (const kitty) (const neovide)))
+
+(defcustom trail-fade 0.85
+  "How much the tail fades in Kitty style, from 0 to 1.
+Zero keeps the entire trail opaque.  One makes the far end transparent.
+The destination cursor always retains its normal appearance."
+  :type 'number)
 
 (defcustom trail-animation-length 0.15
   "Neovide spring time in seconds for the trailing corner on long moves.
@@ -123,7 +129,8 @@ At zero all corners move together.  At one the leading corner snaps."
                                  bar (float (max 0 trail-animation-length))
                                  (float (max 0 trail-short-animation-length))
                                  (float (max 0 (min 1 trail-size)))
-                                 (eq trail-style 'kitty)))))
+                                 (eq trail-style 'kitty)
+                                 (float (max 0 (min 1 trail-fade)))))))
     (unless trail--frame (trail--attach frame))
     (when trail--frame
       (when (or bar (and trail--last (eq trail-style 'neovide))) (trail--save-text win rect))

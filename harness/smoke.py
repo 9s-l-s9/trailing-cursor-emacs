@@ -7,7 +7,7 @@ import time
 from contextlib import ExitStack
 from io import BytesIO
 
-from PIL import Image
+from PIL import Image, ImageChops
 
 
 def wait_for(path):
@@ -53,16 +53,21 @@ exec echo "$WAYLAND_DISPLAY" > {display}
 
         def capture():
             data = sp.check_output(['grim', '-t', 'ppm', '-'], env=env, timeout=2)
-            return Image.open(BytesIO(data)).crop((0, 0, 450*scale, 150*scale)).tobytes()
+            return Image.open(BytesIO(data)).crop((0, 0, 450*scale, 150*scale))
 
         wait_for(root / 'start')
         baseline = capture()
         wait_for(root / 'jump')
-        counts = []
+        shots = []
         for delay in (0.035, 0.08, 0.23):
             time.sleep(delay)
-            counts.append(capture().count(bytes.fromhex('ffbf55')))
-        assert counts[0] > counts[1] > counts[2] > 0, counts
+            shots.append(capture())
+        # Compare with the settled destination so partially transparent
+        # pixels count too. The native cursor itself must remain opaque.
+        assert shots[-1].tobytes().count(bytes.fromhex('ffbf55')) > 0
+        counts = [sum(ImageChops.difference(im, shots[-1]).convert('L').histogram()[1:])
+                  for im in shots]
+        assert counts[0] > counts[1] > counts[2] == 0, counts
         wait_for(root / 'off')
         time.sleep(0.1)
         assert capture() == baseline, 'residual pixels after disabling trail-mode'

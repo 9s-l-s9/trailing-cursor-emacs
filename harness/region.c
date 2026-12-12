@@ -32,7 +32,30 @@ static void check(double p[4][2], int factor, gboolean diagonal) {
   cairo_surface_destroy(image);
 }
 
+static void check_fade(void) {
+  cairo_surface_t *image = cairo_image_surface_create(CAIRO_FORMAT_A8, 100, 1);
+  cairo_t *cr = cairo_create(image);
+  cairo_set_operator(cr, CAIRO_OPERATOR_SOURCE);
+  double p[4][2] = {{0,0}, {100,0}, {100,1}, {0,1}};
+  struct target t = {.x=110, .bottom=1, .kitty=TRUE, .fade=0.85};
+  for (int i = 0; i < 4; i++) {
+    t.x = i == 0 ? 110 : -10;
+    t.fade = i == 2 ? 0 : 0.85;
+    t.kitty = i != 3;
+    trail_source(cr, &t, p);
+    cairo_paint(cr);
+    cairo_surface_flush(image);
+    const unsigned char *a = cairo_image_surface_get_data(image);
+    if (i == 0) assert(a[0] < 50 && a[0] < a[50] && a[50] < a[99] && a[99] == 255);
+    else if (i == 1) assert(a[99] < 50 && a[99] < a[50] && a[50] < a[0] && a[0] == 255);
+    else assert(a[0] == 255 && a[50] == 255 && a[99] == 255);
+  }
+  cairo_destroy(cr);
+  cairo_surface_destroy(image);
+}
+
 int main(void) {
+  check_fade();
   for (int factor = 1; factor <= 2; factor++) {
     check((double[4][2]){{0,0},{12,0},{320,200},{308,200}}, factor, TRUE);
     check((double[4][2]){{308,0},{320,0},{12,200},{0,200}}, factor, TRUE);

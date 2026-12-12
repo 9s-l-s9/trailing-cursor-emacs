@@ -52,7 +52,7 @@ struct target {
   int x, y, w, h, color;
   gboolean kitty;
   int left, top, right, bottom;
-  double duration, short_duration, strength;
+  double duration, short_duration, strength, fade;
   cairo_surface_t *normal, *cursor, *under_old;
   cairo_rectangle_int_t old_cell;
 };
@@ -172,6 +172,42 @@ static void polygon_region(struct region *region, double p[4][2]) {
   }
 }
 
+// Project the current polygon onto the direction toward the cursor.
+// Recompute the axis after retargeting. The head can still be separated
+// from the destination, so anchor the gradient to the polygon itself.
+static void trail_source(cairo_t *cr, const struct target *t, double p[4][2]) {
+  double r = (t->color >> 16 & 255) / 255.;
+  double g = (t->color >> 8 & 255) / 255.;
+  double b = (t->color & 255) / 255.;
+  if (t->kitty && t->fade > 0) {
+    double x = 0, y = 0;
+    for (int i = 0; i < 4; i++) { x += p[i][0] / 4; y += p[i][1] / 4; }
+    double dx = t->x + (t->left + t->right) / 2. - x;
+    double dy = t->y + (t->top + t->bottom) / 2. - y;
+    double length = hypot(dx, dy);
+    if (length >= 0.5) {
+      dx /= length;
+      dy /= length;
+      double tail = 0, head = 0;
+      for (int i = 0; i < 4; i++) {
+        double u = (p[i][0]-x)*dx + (p[i][1]-y)*dy;
+        tail = MIN(tail, u);
+        head = MAX(head, u);
+      }
+      if (head > tail) {
+        cairo_pattern_t *gradient = cairo_pattern_create_linear(
+            x + tail*dx, y + tail*dy, x + head*dx, y + head*dy);
+        cairo_pattern_add_color_stop_rgba(gradient, 0, r, g, b, 1 - t->fade);
+        cairo_pattern_add_color_stop_rgb(gradient, 0.88, r, g, b);
+        cairo_set_source(cr, gradient);
+        cairo_pattern_destroy(gradient);
+        return;
+      }
+    }
+  }
+  cairo_set_source_rgb(cr, r, g, b);
+}
+
 static void paint(struct buffer *b, TrailAnim *a, struct target t,
                   struct region *previous, gboolean starting) {
   double p[4][2];
@@ -205,8 +241,7 @@ static void paint(struct buffer *b, TrailAnim *a, struct target t,
     polygon_region(&b->dirty, p);
     for (int i = 0; i < 4; i++) cairo_line_to(cr, p[i][0], p[i][1]);
     cairo_close_path(cr);
-    cairo_set_source_rgb(cr, (t.color >> 16 & 255) / 255.,
-                        (t.color >> 8 & 255) / 255., (t.color & 255) / 255.);
+    trail_source(cr, &t, p);
     if (t.kitty) cairo_fill(cr);
     else {
       cairo_clip(cr);
@@ -527,7 +562,8 @@ static emacs_value Fmove(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) 
     .duration = e->extract_float(e, args[6]),
     .short_duration = e->extract_float(e, args[7]),
     .strength = e->extract_float(e, args[8]),
-    .kitty = e->is_not_nil(e, args[9])
+    .kitty = e->is_not_nil(e, args[9]),
+    .fade = n > 10 ? e->extract_float(e, args[10]) : 0
   };
   if (!running || !fixed || !gtk_widget_get_mapped(fixed) ||
       gtk_widget_get_allocated_width(fixed) != width ||
@@ -609,7 +645,7 @@ emacs_module_init (struct emacs_runtime *rt)
   defun (env, "trail--freeze", 0, 0, Ffreeze);
   defun (env, "trail--thaw", 0, 0, Fthaw);
   defun (env, "trail--save-cell", 4, 4, Fsave);
-  defun (env, "trail--move", 10, 10, Fmove);
+  defun (env, "trail--move", 10, 11, Fmove);
   defun (env, "trail--interrupt", 0, 0, Finterrupt);
   defun (env, "trail--stop", 0, 0, Fstop);
   emacs_value feature = env->intern(env, "trail-native");

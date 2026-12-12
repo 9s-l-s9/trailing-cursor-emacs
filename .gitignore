@@ -10,6 +10,8 @@
 /demo/*
 !/demo/preview.gif
 !/demo/preview.mp4
+!/demo/fade.mp4
+!/demo/fade.gif
 /prototype/*
 !/prototype/trail/
 /prototype/trail/*
