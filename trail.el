@@ -150,8 +150,11 @@ At zero all corners move together.  At one the leading corner snaps."
   ;; Face changes from fontification must not interrupt navigation.
   (when (and trail--last (eq trail--frame (selected-frame))
              (eq (current-buffer) (window-buffer))
-             (or (not (eq (current-buffer) trail--text-buffer))
-                 (not (equal (buffer-chars-modified-tick) trail--text-tick))))
+             (if (eq (current-buffer) trail--text-buffer)
+                 (not (equal (buffer-chars-modified-tick) trail--text-tick))
+               ;; A view may rebuild protected contents on entry (e.g.
+               ;; notmuch-hello). No glyphs from it have been sampled yet.
+               (not inhibit-read-only)))
     (setq trail--last nil)
     (trail--interrupt)))
 

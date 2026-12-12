@@ -14,6 +14,30 @@
     (cl-assert (eq trail--frame (selected-frame)))
     (cl-assert (equal trail--last (trail--rect w (window-cursor-info w) nil)))))
 
+(defun trail-test-view-refresh ()
+  ;; Rebuild a protected view before the first redisplay (Notmuch Hello).
+  (let ((origin (current-buffer))
+        (view (generate-new-buffer "*trail-view*"))
+        (last trail--last))
+    (cl-assert last)
+    (switch-to-buffer view)
+    (setq buffer-read-only t)
+    (let ((inhibit-read-only t))
+      (insert "one\ntwo\nthree\nfour\n")
+      (cl-assert (eq trail--last last))
+      (trail-test-check)
+      ;; Once sampled, the same view has cached glyphs to invalidate.
+      (insert "changed")
+      (cl-assert (null trail--last)))
+    (trail-test-check)
+    (switch-to-buffer origin)
+    ;; An editable destination can receive input before redisplay.
+    (insert "x")
+    (cl-assert (null trail--last))
+    (delete-char -1)
+    (kill-buffer view)
+    (trail-test-check)))
+
 (defun trail-test-lifecycle ()
   (switch-to-buffer (generate-new-buffer "*trail-layout*"))
   (insert "    one two   " (propertize "large" 'face '(:height 1.5))
@@ -45,6 +69,7 @@
       (trail--update t)
       (cl-assert (not trail--frame)))
     (trail-test-check)
+    (trail-test-view-refresh)
     (minibuffer-with-setup-hook
         (lambda ()
           (insert "demo")
