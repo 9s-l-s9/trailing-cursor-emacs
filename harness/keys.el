@@ -13,7 +13,7 @@
            (when trail--frame
              (write-region "" nil (expand-file-name "ready" (getenv "TRAIL_TEST")) nil 'silent))))
 (run-with-timer
- 2.5 nil (lambda ()
+ 4.0 nil (lambda ()
            (with-temp-file (expand-file-name "keys" (getenv "TRAIL_TEST"))
              (dolist (entry (nreverse trail-test-keys)) (insert (format "%S\n" entry))))
            (kill-emacs)))

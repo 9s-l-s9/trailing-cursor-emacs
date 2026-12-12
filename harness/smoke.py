@@ -88,8 +88,31 @@ exec echo "$WAYLAND_DISPLAY" > {display}
             keys = sp.Popen(['emacs', '-Q', '-L', '.', '-l', 'harness/keys.el'], env=env)
             processes.callback(stop, keys)
             wait_for(root/'ready')
-            sp.run(['wtype', '-d', '80', 'abcde', '-s', '150', '-k', 'Home',
-                    '-s', '150', '-k', 'End'], env=env, check=True, timeout=4)
+            proc = Path(f'/proc/{keys.pid}')
+            worker, = [task for task in (proc/'task').iterdir()
+                       if (task/'comm').read_text().strip() == 'emacs-trail']
+
+            def sleeps():
+                return int((worker/'status').read_text().split('voluntary_ctxt_switches:')[1].split()[0])
+
+            def buffers():
+                return (proc/'maps').read_text().count('memfd:emacs-trail')
+
+            def type_keys(*args):
+                sp.run(['wtype', *args], env=env, check=True, timeout=4)
+
+            assert buffers() == 0
+            before = sleeps()
+            type_keys('-d', '80', 'abcde', '-s', '150')
+            assert sleeps() == before, 'typing woke the idle renderer'
+            assert buffers() == 0
+            type_keys('-k', 'Home', '-s', '150')
+            assert 1 <= buffers() <= 3
+            time.sleep(1.6)
+            assert buffers() == 0, 'idle buffers retained'
+            type_keys('-k', 'End', '-s', '150')
+            assert 1 <= buffers() <= 3, 'no buffer after idle'
+            print('Quiet typing, idle release and restart passed')
             assert keys.wait(timeout=4) == 0
             log = (root/'keys').read_text().splitlines()
             print(*log, sep='\n')

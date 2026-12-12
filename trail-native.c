@@ -6,6 +6,7 @@
 #include <gdk/gdkwayland.h>
 #include <wayland-client.h>
 #include <pthread.h>
+#include <signal.h>
 #include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
@@ -30,8 +31,7 @@ static struct wl_surface *surface;
 static struct wl_subsurface *sub;
 static struct wl_callback *pending;
 static int width, height, scale, ox, oy;
-static void *memory;
-static size_t bytes;
+
 enum { BANDS = 8 };
 struct region {
   int count;
@@ -40,6 +40,8 @@ struct region {
 
 struct buffer {
   struct wl_buffer *wl;
+  void *memory;
+  size_t bytes;
   cairo_surface_t *image;
   struct region dirty;
   gboolean busy;
@@ -55,6 +57,10 @@ struct target {
   cairo_rectangle_int_t old_cell;
 };
 static struct target latest;
+// A stationary sample only establishes the origin for the next jump.
+// The main thread can replace it repeatedly without waking the renderer.
+static TrailAnim parked;
+static gboolean render_active; // queued or rendering, protected by lock
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_t worker;
 static int wake = -1;
@@ -89,33 +95,40 @@ static void done(void *data, struct wl_callback *cb, uint32_t time) {
 }
 static const struct wl_callback_listener frames = {done};
 
-static gboolean allocate_buffers(void) {
-  if ((double)width * height * scale * scale * 12 > INT32_MAX) return FALSE;
+static void free_buffer(struct buffer *b) {
+  if (b->wl) wl_buffer_destroy(b->wl);
+  if (b->image) cairo_surface_destroy(b->image);
+  if (b->memory) munmap(b->memory, b->bytes);
+  *b = (struct buffer){0};
+}
+
+// Most compositors release the first buffer before the next frame.
+// Only allocate a second or third slot if the preceding ones are busy.
+static gboolean allocate_buffer(struct buffer *b) {
   int stride = width * scale * 4;
   int size = stride * height * scale;
-  bytes = (size_t)size * 3;
   int fd = memfd_create("emacs-trail", MFD_CLOEXEC);
   if (fd < 0) return FALSE;
-  if (ftruncate(fd, bytes)) { close(fd); return FALSE; }
-  memory = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-  if (memory == MAP_FAILED) { memory = NULL; close(fd); return FALSE; }
-  struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, bytes);
+  if (ftruncate(fd, size)) { close(fd); return FALSE; }
+  void *data = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+  if (data == MAP_FAILED) { close(fd); return FALSE; }
+  b->memory = data;
+  b->bytes = size;
+  struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, size);
   close(fd);
-  if (!pool) return FALSE;
-  for (int i = 0; i < 3; i++) {
-    struct buffer *b = &buffers[i];
-    b->wl = wl_shm_pool_create_buffer(pool, i * size, width * scale,
+  if (pool) {
+    b->wl = wl_shm_pool_create_buffer(pool, 0, width * scale,
                                       height * scale, stride, WL_SHM_FORMAT_ARGB8888);
-    b->image = cairo_image_surface_create_for_data((unsigned char *)memory + i * size,
-                    CAIRO_FORMAT_ARGB32, width * scale, height * scale, stride);
-    if (!b->wl || cairo_surface_status(b->image)) {
-      wl_shm_pool_destroy(pool);
-      return FALSE;
-    }
-    cairo_surface_set_device_scale(b->image, scale, scale);
-    wl_buffer_add_listener(b->wl, &releases, b);
+    wl_shm_pool_destroy(pool);
   }
-  wl_shm_pool_destroy(pool);
+  b->image = cairo_image_surface_create_for_data(data, CAIRO_FORMAT_ARGB32,
+                                                width * scale, height * scale, stride);
+  if (!b->wl || cairo_surface_status(b->image)) {
+    free_buffer(b);
+    return FALSE;
+  }
+  cairo_surface_set_device_scale(b->image, scale, scale);
+  wl_buffer_add_listener(b->wl, &releases, b);
   return TRUE;
 }
 
@@ -224,13 +237,18 @@ static int wait_events(gboolean active) {
   struct pollfd fds[] = {{wake, POLLIN, 0}, {wl_display_get_fd(display), POLLIN, 0}};
   if (active && wl_display_prepare_read_queue(display, queue)) return 0;
   if (wl_display_flush(display) < 0 && errno == EAGAIN) fds[1].events |= POLLOUT;
-  int n = poll(fds, active ? 2 : 1, active ? 100 : -1);
+  // Keep the buffers warm across a burst, then unmap them once. The
+  // compositor has its own mapping, so even a late release is safe.
+  int timeout = active ? 100 : (buffers[0].wl ? 1000 : -1);
+  int n = poll(fds, active ? 2 : 1, timeout);
   int err = errno;
   if (active) {
     if (n > 0 && (fds[1].revents & POLLIN)) {
       if (wl_display_read_events(display) < 0) return -1;
     } else wl_display_cancel_read(display);
   }
+  if (!n && !active)
+    for (int i = 0; i < 3; i++) free_buffer(&buffers[i]);
   if (n < 0 && err != EINTR) return -1;
   if (fds[0].revents & POLLIN) {
     eventfd_t value;
@@ -246,6 +264,13 @@ static void clear_cells(struct target *t) {
 }
 
 static void *render(void *unused) {
+  pthread_setname_np(pthread_self(), "emacs-trail");
+  // Emacs handles asynchronous input on the editor thread. SIGIO would
+  // otherwise interrupt this thread even while waiting for the wake fd.
+  sigset_t input;
+  sigemptyset(&input);
+  sigaddset(&input, SIGIO);
+  pthread_sigmask(SIG_BLOCK, &input, NULL);
   TrailAnim a = {0};
   struct target t = {0};
   struct region previous = {0};
@@ -265,6 +290,11 @@ static void *render(void *unused) {
     gboolean update = changed;
     if (update) {
       clear_cells(&t);
+      if (parked.cell_w) {
+        a = parked;
+        parked = (TrailAnim){0};
+        moving = FALSE;
+      }
       t = latest;
       latest.normal = latest.cursor = latest.under_old = NULL;
       changed = FALSE;
@@ -299,8 +329,18 @@ static void *render(void *unused) {
       wl_surface_commit(surface);
       previous.count = 0;
     } else if (moving && !pending) {
-      for (int i = 0; i < 3; i++)
-        if (!buffers[i].busy) { paint(&buffers[i], &a, t, &previous, starting); break; }
+      for (int i = 0; i < 3; i++) {
+        struct buffer *b = &buffers[i];
+        if (b->busy) continue;
+        if (b->wl || allocate_buffer(b)) paint(b, &a, t, &previous, starting);
+        break;
+      }
+    }
+    if (!moving) {
+      clear_cells(&t);
+      pthread_mutex_lock(&lock);
+      if (!changed) render_active = FALSE;
+      pthread_mutex_unlock(&lock);
     }
     if (wait_events(moving) < 0) break;
   }
@@ -342,13 +382,9 @@ static void stop(void) {
   sub = NULL;
   if (surface) wl_surface_destroy(surface);
   surface = NULL;
-  for (int i = 0; i < 3; i++) {
-    if (buffers[i].wl) wl_buffer_destroy(buffers[i].wl);
-    if (buffers[i].image) cairo_surface_destroy(buffers[i].image);
-    buffers[i] = (struct buffer){0};
-  }
-  if (memory) munmap(memory, bytes);
-  memory = NULL;
+  for (int i = 0; i < 3; i++) free_buffer(&buffers[i]);
+  parked = (TrailAnim){0};
+  render_active = FALSE;
   if (shm) wl_shm_destroy(shm);
   shm = NULL;
   if (subcomp) wl_subcompositor_destroy(subcomp);
@@ -394,7 +430,8 @@ static gboolean start(const char *title) {
   wl_registry_add_listener(registry, &globals, NULL);
   int result = wl_display_roundtrip_queue(display, queue);
   wl_registry_destroy(registry);
-  if (result < 0 || !comp || !subcomp || !shm || !allocate_buffers()) return FALSE;
+  if (result < 0 || !comp || !subcomp || !shm || width <= 0 || height <= 0 ||
+      (double)width * height * scale * scale * 4 > INT32_MAX) return FALSE;
   surface = wl_compositor_create_surface(comp);
   sub = wl_subcompositor_get_subsurface(subcomp, surface, parent);
   wl_subsurface_set_desync(sub);
@@ -516,10 +553,20 @@ static emacs_value Fmove(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) 
   }
   pthread_mutex_lock(&lock);
   clear_cells(&latest);
+  gboolean first = !latest.w;
+  if (first) {
+    // No motion or text to present. Preserve the exact bar geometry too.
+    trail_init(&parked, t.w, t.h);
+    parked.kitty = t.kitty;
+    trail_shape(&parked, t.left, t.top, t.right, t.bottom);
+    trail_park(&parked, t.x, t.y);
+    clear_cells(&t);
+  } else {
+    changed = render_active = TRUE;
+  }
   latest = t;
-  changed = TRUE;
   pthread_mutex_unlock(&lock);
-  notify_worker();
+  if (!first) notify_worker();
   return e->intern(e, "t");
 }
 
@@ -531,9 +578,11 @@ static emacs_value Finterrupt(emacs_env *e, ptrdiff_t n, emacs_value *args, void
     clear_cells(&latest);
     latest = (struct target){0};
     changed = FALSE;
-    interrupted = TRUE;
+    parked = (TrailAnim){0};
+    gboolean cancel = render_active && !interrupted;
+    if (cancel) interrupted = TRUE;
     pthread_mutex_unlock(&lock);
-    notify_worker();
+    if (cancel) notify_worker();
   }
   return e->intern(e, "nil");
 }
