@@ -25,13 +25,21 @@ check-region: harness/region.c $(NATIVE_DEPS)
 check: trail-native.so check-model check-region
 	emacs -Q --batch -L . --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile trail.el
 
+.PHONY: preview check-gui
+preview: trail-native.so
+	emacs -Q -L . -l trail.el -l harness/preview.el
+
+check-gui: check
+	python3 harness/smoke.py
+
 clean:
 	rm -f .trail-check .trail-region trail.elc trail-native.so
 
 .PHONY: dist
 dist: check
 	tar -czf trail-0.1.tar.gz --transform='s,^,trail-0.1/,' \
-	  Makefile guix.scm COPYING README.md trail.el trail-native.c demo/preview.gif demo/preview.mp4 demo/fade.mp4 demo/fade.gif \
+	  Makefile guix.scm manifest.scm .guix-channel guix-channel/trail/packages.scm \
+	  COPYING README.md trail.el trail-native.c demo/preview.gif demo/preview.mp4 demo/fade.mp4 demo/fade.gif \
 	  $(addprefix $(MODEL)/,trail_anim.c trail_anim.h oracle_check.c LICENSE.neovide) \
 	  $(addprefix harness/,region.c compare.el preview.el typing.el keys.el lifecycle.el smoke.el smoke.py verify.el verify.py record.sh) \
 	  research/reference/specification.md research/reference/sim/neovide_trail.py \
