@@ -2,7 +2,6 @@
 (define-module (trail packages)
   #:use-module (guix packages)
   #:use-module (guix gexp)
-  #:use-module (guix utils)
   #:use-module (guix build-system gnu)
   #:use-module ((guix licenses) #:prefix license:)
   #:use-module (gnu packages emacs)
@@ -12,7 +11,9 @@
 
 ;; Guix keeps the whole channel checkout in the store. Use its own sources
 ;; so a channel pin selects the matching Lisp and native module together.
-(define root (dirname (dirname (current-source-directory))))
+(define root
+  (let ((file (search-path %load-path "trail/packages.scm")))
+    (dirname (dirname (dirname (canonicalize-path file))))))
 
 (define (trail-source? file stat)
   (let ((path (substring file (+ 1 (string-length root)))))
