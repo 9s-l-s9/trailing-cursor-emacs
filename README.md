@@ -1,7 +1,7 @@
 # trail-mode
 
-Kitty-style cursor trails for Emacs 31 on Linux with PGTK and Wayland.
-The cursor jumps immediately. Typing clears the trail.
+Animated cursor trails for Emacs on Wayland. The cursor jumps to its
+destination immediately, leaving a fading trail that clears as you type.
 
 ![White block cursor moving through Emacs Lisp](demo/preview.gif)
 
@@ -27,8 +27,8 @@ Install from the checkout with `guix package -f guix.scm`, or use the
 ```
 
 Toggle with `M-x trail-mode`. Set `trail-fade` to 0 for a solid trail or 1
-for a transparent tip (default 0.85). Set `trail-style` to `'neovide` for
-spring motion.
+for a transparent tip (default 0.85). Use `M-x customize-group RET trail RET`
+to switch between the default motion and a spring animation.
 
 ## Guix channel
 
@@ -61,4 +61,14 @@ install GCC, Make, pkg-config, Emacs module headers and development files for
 GTK 3, Cairo and Wayland. Run `make` and add the checkout to your Emacs
 `load-path` before requiring Trail.
 
-GPL-3.0-or-later · [Neovide attribution](prototype/trail/LICENSE.neovide)
+## Inspiration and thanks
+
+- [Kitty](https://github.com/kovidgoyal/kitty) inspired the default motion.
+  The leading edge catches up to the cursor faster than the tail.
+- [Neovide](https://github.com/neovide/neovide) provided the spring model
+  for `(setq trail-style 'neovide)`. See the [Neovide license](prototype/trail/LICENSE.neovide).
+- [Ghostty](https://github.com/ghostty-org/ghostty) and the
+  [Cursor Blaze and Smear Cursor Blocks shaders](https://github.com/0xhckr/ghostty-shaders/tree/85898f08fcf4a9274e418912098e99e00a5f8350)
+  served as visual references for trail shapes and fading.
+
+[GPL-3.0-or-later](COPYING)
