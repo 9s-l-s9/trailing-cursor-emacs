@@ -5,6 +5,7 @@
 /trail-native.so
 /trail.elc
 /.trail-check
+/.trail-region
 /trail-*.tar.gz
 /demo/*
 !/demo/preview.gif

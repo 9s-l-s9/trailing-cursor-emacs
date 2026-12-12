@@ -13,6 +13,7 @@
 (define (trail-source? file stat)
   (let ((path (substring file (+ 1 (string-length root)))))
     (or (member path '("Makefile" "COPYING" "trail.el" "trail-native.c"
+                       "harness" "harness/region.c"
                        "prototype" "prototype/trail"
                        "prototype/trail/LICENSE.neovide"
                        "prototype/trail/trail_anim.c"

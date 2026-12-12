@@ -32,10 +32,16 @@ static struct wl_callback *pending;
 static int width, height, scale, ox, oy;
 static void *memory;
 static size_t bytes;
+enum { BANDS = 8 };
+struct region {
+  int count;
+  cairo_rectangle_int_t rect[BANDS + 2]; // polygon strips plus both cells
+};
+
 struct buffer {
   struct wl_buffer *wl;
   cairo_surface_t *image;
-  cairo_rectangle_int_t dirty, old_cell;
+  struct region dirty;
   gboolean busy;
 };
 static struct buffer buffers[3];
@@ -113,28 +119,66 @@ static gboolean allocate_buffers(void) {
   return TRUE;
 }
 
-static void damage(cairo_rectangle_int_t r) {
-  if (r.width && r.height)
+static void damage(const struct region *region) {
+  for (int i = 0; i < region->count; i++) {
+    cairo_rectangle_int_t r = region->rect[i];
     wl_surface_damage(surface, r.x, r.y, r.width, r.height);
+  }
+}
+
+// A long diagonal covers little of its bounding box. Bound each strip
+// by the endpoints of the four edges clipped to that strip's Y range.
+// Keep short or axis-aligned jumps on the single-rectangle path.
+static void polygon_region(struct region *region, double p[4][2]) {
+  int l = p[0][0], r = l, u = p[0][1], d = u;
+  for (int i = 1; i < 4; i++) {
+    l = MIN(l, p[i][0]); r = MAX(r, p[i][0]);
+    u = MIN(u, p[i][1]); d = MAX(d, p[i][1]);
+  }
+  if (r-l < 96 || d-u < 96) {
+    if (r > l && d > u)
+      region->rect[region->count++] = (cairo_rectangle_int_t){l, u, r-l, d-u};
+    return;
+  }
+  for (int k = 0; k < BANDS; k++) {
+    int top = u + (d-u)*k/BANDS, bottom = u + (d-u)*(k+1)/BANDS;
+    double left = r, right = l;
+    for (int i = 0; i < 4; i++) {
+      const double *a = p[i], *b = p[(i+1)%4];
+      if (a[1] > b[1]) { const double *tmp = a; a = b; b = tmp; }
+      if (b[1] < top || a[1] > bottom) continue;
+      double x1 = a[0], x2 = b[0];
+      if (a[1] < top) x1 += (top-a[1])*(b[0]-a[0])/(b[1]-a[1]);
+      if (b[1] > bottom) x2 -= (b[1]-bottom)*(b[0]-a[0])/(b[1]-a[1]);
+      left = MIN(left, MIN(x1, x2));
+      right = MAX(right, MAX(x1, x2));
+    }
+    if (left < right)
+      region->rect[region->count++] = (cairo_rectangle_int_t){
+        floor(left), top, ceil(right)-floor(left), bottom-top};
+  }
 }
 
 static void paint(struct buffer *b, TrailAnim *a, struct target t,
-                  cairo_rectangle_int_t *previous, gboolean starting) {
+                  struct region *previous, gboolean starting) {
   double p[4][2];
   trail_polygon(a, p, 1);
-  int left = t.x, top = t.y, right = left + t.w, bottom = top + t.h;
   cairo_t *cr = cairo_create(b->image);
   // Erase what was in THIS buffer. Damage follows the last presented one.
   cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
-  cairo_rectangle(cr, b->dirty.x, b->dirty.y, b->dirty.width, b->dirty.height);
-  cairo_rectangle(cr, b->old_cell.x, b->old_cell.y, b->old_cell.width, b->old_cell.height);
+  for (int i = 0; i < b->dirty.count; i++) {
+    cairo_rectangle_int_t r = b->dirty.rect[i];
+    cairo_rectangle(cr, r.x, r.y, r.width, r.height);
+  }
+  b->dirty.count = 0;
   cairo_fill(cr);
   cairo_set_operator(cr, CAIRO_OPERATOR_OVER);
   // A fast compositor can display a child commit before GTK swaps the
   // parent. Cover the previous position with the NEW backing-store text
   // (which includes the letter just typed), not a copy of the old frame.
-  b->old_cell = t.old_cell;
+  b->dirty.rect[b->dirty.count++] = (cairo_rectangle_int_t){t.x, t.y, t.w, t.h};
   if (t.under_old) {
+    b->dirty.rect[b->dirty.count++] = t.old_cell;
     cairo_set_source_surface(cr, t.under_old, t.old_cell.x, t.old_cell.y);
     cairo_rectangle(cr, t.old_cell.x, t.old_cell.y, t.old_cell.width, t.old_cell.height);
     cairo_fill(cr);
@@ -144,34 +188,31 @@ static void paint(struct buffer *b, TrailAnim *a, struct target t,
     cairo_rectangle(cr, t.x, t.y, t.w, t.h);
     cairo_fill(cr);
   }
-  for (int i = 0; i < 4; i++) {
-    left = MIN(left, p[i][0]); top = MIN(top, p[i][1]);
-    right = MAX(right, p[i][0]); bottom = MAX(bottom, p[i][1]);
-    cairo_line_to(cr, p[i][0], p[i][1]);
+  if (!starting) {
+    polygon_region(&b->dirty, p);
+    for (int i = 0; i < 4; i++) cairo_line_to(cr, p[i][0], p[i][1]);
+    cairo_close_path(cr);
+    cairo_set_source_rgb(cr, (t.color >> 16 & 255) / 255.,
+                        (t.color >> 8 & 255) / 255., (t.color & 255) / 255.);
+    if (t.kitty) cairo_fill(cr);
+    else {
+      cairo_clip(cr);
+      cairo_paint(cr);
+    }
   }
-  cairo_close_path(cr);
-  cairo_clip(cr);
-  cairo_set_source_rgb(cr, (t.color >> 16 & 255) / 255.,
-                      (t.color >> 8 & 255) / 255., (t.color & 255) / 255.);
-  if (!starting) cairo_paint(cr);
   // The target stays fixed while the polygon moves over it. Restore
   // the exact captured pixels, including antialiasing and font fallback.
-  if (t.kitty) cairo_reset_clip(cr);
   if (t.cursor) cairo_set_source_surface(cr, t.cursor, t.x, t.y);
   else cairo_set_operator(cr, CAIRO_OPERATOR_CLEAR);
   cairo_rectangle(cr, t.x, t.y, t.w, t.h);
   cairo_fill(cr);
   cairo_destroy(cr);
   cairo_surface_flush(b->image);
-  b->dirty = (cairo_rectangle_int_t){left, top, right-left, bottom-top};
   b->busy = TRUE;
   wl_surface_attach(surface, b->wl, 0, 0);
-  damage(previous[0]);
-  damage(previous[1]);
-  damage(b->dirty);
-  damage(b->old_cell);
-  previous[0] = b->dirty;
-  previous[1] = b->old_cell;
+  damage(previous);
+  damage(&b->dirty);
+  *previous = b->dirty;
   pending = wl_surface_frame(surface);
   wl_callback_add_listener(pending, &frames, NULL);
   wl_surface_commit(surface);
@@ -207,7 +248,7 @@ static void clear_cells(struct target *t) {
 static void *render(void *unused) {
   TrailAnim a = {0};
   struct target t = {0};
-  cairo_rectangle_int_t previous[2] = {0};
+  struct region previous = {0};
   gboolean moving = FALSE;
   gint64 last = 0;
   for (;;) {
@@ -252,14 +293,14 @@ static void *render(void *unused) {
       // its mask. Do not display the old glyph over a new editor frame.
       if (pending) { wl_callback_destroy(pending); pending = NULL; }
     }
-    if (!moving && previous[0].width) {
+    if (!moving && previous.count) {
       if (pending) { wl_callback_destroy(pending); pending = NULL; }
       wl_surface_attach(surface, NULL, 0, 0);
       wl_surface_commit(surface);
-      memset(previous, 0, sizeof previous);
+      previous.count = 0;
     } else if (moving && !pending) {
       for (int i = 0; i < 3; i++)
-        if (!buffers[i].busy) { paint(&buffers[i], &a, t, previous, starting); break; }
+        if (!buffers[i].busy) { paint(&buffers[i], &a, t, &previous, starting); break; }
     }
     if (wait_events(moving) < 0) break;
   }
@@ -458,7 +499,9 @@ static emacs_value Fmove(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) 
       !gtk_widget_translate_coordinates(fixed, gtk_widget_get_toplevel(fixed), 0, 0, &x, &y)
       || x != ox || y != oy || t.w <= 0 || t.h <= 0 || t.w > width || t.h > height)
     return e->intern(e, "nil");
-  if (saved_cell || t.kitty) {
+  // The first sample after attachment or an edit only parks the model.
+  // Bars still need both rasters to determine their actual bounds.
+  if (saved_cell || (t.kitty && latest.w)) {
     t.normal = g_steal_pointer(&saved_cell);
     t.cursor = cell_image(t.x, t.y, t.w, t.h);
     if (t.normal && t.cursor && e->is_not_nil(e, args[5]) &&
