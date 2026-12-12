@@ -51,8 +51,14 @@ def verify_typing(root):
     assert len(stamps) == 6 and 0 < stamps[1]-stamps[0] < .1
     images = [(t, im.crop((0,66,620,88))) for t,im in frames(root)
               if stamps[0]-.05 < t < stamps[-1]+.3]
-    assert any(im.tobytes().count(bytes.fromhex('6ee7d6')) > 1000
-               for t,im in images if t <= stamps[1]), 'no jump captured'
+    # The faded trail is turquoise over near-neutral text and background.
+    # Count its translucent pixels too. A cursor alone covers 11 * 22.
+    def trail_pixels(im):
+        red, green, _ = im.split()
+        return sum(ImageChops.subtract(green, red).histogram()[30:])
+
+    assert any(trail_pixels(im) > 1000 for t, im in images
+               if stamps[0] <= t <= stamps[1]), 'no jump captured'
     delays = []
     for i, t0 in enumerate(stamps[1:]):
         x = (48+i)*11
