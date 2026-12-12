@@ -1,0 +1,14 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: sudo apt-get update && sudo apt-get install -y emacs-nox libgtk-3-dev libwayland-dev
+      - run: make trail-native.so check-model
+      - run: emacs -Q --batch -L . -l trail --eval "(module-load (expand-file-name \"trail-native.so\"))"
