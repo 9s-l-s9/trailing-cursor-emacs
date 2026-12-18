@@ -53,7 +53,7 @@ exec echo "$WAYLAND_DISPLAY" > {display}
 
         def capture():
             data = sp.check_output(['grim', '-t', 'ppm', '-'], env=env, timeout=2)
-            return Image.open(BytesIO(data)).crop((0, 0, 450*scale, 150*scale))
+            return Image.open(BytesIO(data)).crop((0, 0, 450*scale, 200*scale))
 
         wait_for(root / 'start')
         baseline = capture()
@@ -65,9 +65,14 @@ exec echo "$WAYLAND_DISPLAY" > {display}
         # Compare with the settled destination so partially transparent
         # pixels count too. The native cursor itself must remain opaque.
         assert shots[-1].tobytes().count(bytes.fromhex('ffbf55')) > 0
-        counts = [sum(ImageChops.difference(im, shots[-1]).convert('L').histogram()[1:])
-                  for im in shots]
+        changes = [ImageChops.difference(im, shots[-1]) for im in shots]
+        counts = [sum(diff.convert('L').histogram()[1:]) for diff in changes]
         assert counts[0] > counts[1] > counts[2] == 0, counts
+        # Measure the row from the two native cursor positions, independently
+        # of Emacs's window coordinates. A horizontal trail must stay on it.
+        row = ImageChops.difference(baseline, shots[-1]).getbbox()[1::2]
+        for diff in changes[:-1]:
+            assert diff.getbbox()[1::2] == row, (diff.getbbox(), row)
         wait_for(root / 'off')
         time.sleep(0.1)
         assert capture() == baseline, 'residual pixels after disabling trail-mode'

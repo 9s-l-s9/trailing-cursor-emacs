@@ -68,7 +68,7 @@
       (unless (= (point) p) (kill-emacs 3)))
     (let* ((cursor (window-cursor-info))
            (x (+ (car (window-inside-pixel-edges)) (aref cursor 1)))
-           (y (+ (window-pixel-top) (aref cursor 2)))
+           (y (+ (cadr (window-pixel-edges)) (aref cursor 2)))
            (w (aref cursor 3)) (h (aref cursor 4))
            (end (float-time)))
       (when (and trail-mode (not (eq kind 'async))

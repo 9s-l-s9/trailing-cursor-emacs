@@ -39,6 +39,7 @@
     (trail-test-check)))
 
 (defun trail-test-lifecycle ()
+  (set-frame-parameter nil 'internal-border-width 24)
   (switch-to-buffer (generate-new-buffer "*trail-layout*"))
   (insert "    one two   " (propertize "large" 'face '(:height 1.5))
           "    three\n" (make-string 240 ?a) "\nשלום עולם\n")
@@ -60,6 +61,13 @@
     (dolist (pos '(15 80 220 277))
       (goto-char pos)
       (trail-test-check))
+    ;; Reproject a visible old point on a wrapped line.  posn-at-point
+    ;; measures from the text area, independently of window-cursor-info.
+    (let* ((trail--point 80)
+           (xy (posn-x-y (posn-at-point trail--point)))
+           (edges (window-inside-pixel-edges)))
+      (cl-assert (equal (trail--scroll-origin (selected-window) trail--last)
+                        (list (+ (car edges) (car xy)) (+ (cadr edges) (cdr xy))))))
     (delete-other-windows)
     (tool-bar-mode -1)
     (sit-for 0.1)

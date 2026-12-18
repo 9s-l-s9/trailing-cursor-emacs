@@ -1,6 +1,7 @@
 ;;; smoke.el --- Check the live Wayland layer in a test frame -*- lexical-binding: t; -*-
 (require 'trail)
 (blink-cursor-mode -1)
+(set-frame-parameter nil 'internal-border-width 24)
 (switch-to-buffer (generate-new-buffer "*trail-smoke*"))
 (setq-local header-line-format "Header")
 (set-cursor-color "#ffbf55")

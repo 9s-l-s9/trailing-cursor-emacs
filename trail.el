@@ -116,9 +116,13 @@ At zero all corners move together.  At one the leading corner snaps."
           (internal-show-cursor win t)
           (redisplay))))))
 
+(defsubst trail--frame-y (win y)
+  ;; Both window-cursor-info and pos-visible-in-window-p include the
+  ;; window's tab and header lines.  Unlike window-pixel-edges,
+  ;; window-pixel-top excludes the frame's internal border.
+  (+ (frame-internal-border-width (window-frame win)) (window-pixel-top win) y))
+
 (defun trail--rect (win cursor bar)
-  ;; X starts at the text area.  The physical Y already includes tab
-  ;; and header lines, so use the outer window edge for Y.
   (let ((width (aref cursor 3)))
     (when bar
       ;; Calculate the two-cell threshold using glyph width, even when
@@ -127,7 +131,7 @@ At zero all corners move together.  At one the leading corner snaps."
         (setq width (max width (or (car (posn-object-width-height glyph))
                                    (frame-char-width))))))
     (list (+ (car (window-inside-pixel-edges win)) (aref cursor 1))
-          (+ (window-pixel-top win) (aref cursor 2))
+          (trail--frame-y win (aref cursor 2))
           width (aref cursor 4))))
 
 (defun trail--scroll-origin (win rect)
@@ -144,7 +148,7 @@ At zero all corners move together.  At one the leading corner snaps."
                      (pos-visible-in-window-p trail--point win t))))
       (if pos
           (list (+ (car edges) (car pos))
-                (max top (min bottom (+ (window-pixel-top win) (cadr pos)))))
+                (max top (min bottom (trail--frame-y win (cadr pos)))))
         (list (car trail--last) (if above top bottom))))))
 
 (defun trail--send (frame win rect shape bar origin)
