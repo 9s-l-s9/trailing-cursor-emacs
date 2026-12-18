@@ -17,11 +17,12 @@
 
 int plugin_is_GPL_compatible;
 
-// GTK and Lisp are confined to the main thread. The worker owns all the
-// Wayland objects below between pthread_create and pthread_join.
+// GTK, Lisp and the parent frame callback stay on the main thread.
 static GtkWidget *fixed;
 static GdkWindow *frozen;
+static struct wl_callback *page_frame;
 static cairo_surface_t *saved_cell;
+// The worker owns the layer's Wayland objects between create and join.
 static struct wl_display *display;
 static struct wl_event_queue *queue;
 static struct wl_compositor *comp;
@@ -51,6 +52,7 @@ static struct buffer buffers[3];
 struct target {
   int x, y, w, h, color;
   gboolean kitty;
+  gint64 scroll_time;
   int left, top, right, bottom;
   double duration, short_duration, strength, fade;
   cairo_surface_t *normal, *cursor, *under_old;
@@ -354,6 +356,12 @@ static void *render(void *unused) {
       trail_shape(&a, t.left, t.top, t.right, t.bottom);
       if (first) { trail_park(&a, t.x, t.y); moving = FALSE; }
       else moving = trail_animate(&a, 0);
+      if (moving && t.kitty && t.scroll_time) {
+        // The parent has already shown the cursor. Spend at most one
+        // model step of that wait on motion, not another blank frame.
+        moving = trail_advance(&a, MIN(TRAIL_MAX_DT, (now-t.scroll_time) / 1e6));
+        starting = FALSE;
+      }
       // A new destination supersedes the pending frame, including
       // its mask. Do not display the old glyph over a new editor frame.
       if (pending) { wl_callback_destroy(pending); pending = NULL; }
@@ -387,6 +395,17 @@ static void notify_worker(void) {
   while (eventfd_write(wake, 1) < 0 && errno == EINTR) {}
 }
 
+// The desynchronized layer can otherwise show the new cursor on the
+// previous page. This callback inherits the parent surface's GTK queue.
+static void page_ready(void *data, struct wl_callback *cb, uint32_t time) {
+  g_clear_pointer(&page_frame, wl_callback_destroy);
+  pthread_mutex_lock(&lock);
+  changed = render_active = TRUE;
+  pthread_mutex_unlock(&lock);
+  notify_worker();
+}
+static const struct wl_callback_listener pages = {page_ready};
+
 static void thaw(void) {
   if (frozen) {
     gdk_window_thaw_updates(frozen);
@@ -396,6 +415,7 @@ static void thaw(void) {
 }
 
 static void stop(void) {
+  g_clear_pointer(&page_frame, wl_callback_destroy);
   thaw();
   if (running) {
     pthread_mutex_lock(&lock);
@@ -572,9 +592,13 @@ static emacs_value Fmove(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) 
       !gtk_widget_translate_coordinates(fixed, gtk_widget_get_toplevel(fixed), 0, 0, &x, &y)
       || x != ox || y != oy || t.w <= 0 || t.h <= 0 || t.w > width || t.h > height)
     return e->intern(e, "nil");
+  gboolean scroll = n == 13 && latest.w;
+  int from_x = scroll ? e->extract_integer(e, args[11]) : t.x;
+  int from_y = scroll ? e->extract_integer(e, args[12]) : t.y;
+  gboolean park = !latest.w || (scroll && from_x == t.x && from_y == t.y);
   // The first sample after attachment or an edit only parks the model.
   // Bars still need both rasters to determine their actual bounds.
-  if (saved_cell || (t.kitty && latest.w)) {
+  if (saved_cell || (t.kitty && latest.w && !scroll)) {
     t.normal = g_steal_pointer(&saved_cell);
     t.cursor = cell_image(t.x, t.y, t.w, t.h);
     if (t.normal && t.cursor && e->is_not_nil(e, args[5]) &&
@@ -583,26 +607,43 @@ static emacs_value Fmove(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) 
       bar_bounds(&t);
   }
   // Only the main thread modifies the rectangle fields of latest.
-  if (latest.w && (latest.x != t.x || latest.y != t.y)) {
+  if (!scroll && latest.w && (latest.x != t.x || latest.y != t.y)) {
     t.under_old = cell_image(latest.x, latest.y, latest.w, latest.h);
     t.old_cell = (cairo_rectangle_int_t){latest.x, latest.y, latest.w, latest.h};
   }
-  pthread_mutex_lock(&lock);
-  clear_cells(&latest);
-  gboolean first = !latest.w;
-  if (first) {
-    // No motion or text to present. Preserve the exact bar geometry too.
-    trail_init(&parked, t.w, t.h);
-    parked.kitty = t.kitty;
-    trail_shape(&parked, t.left, t.top, t.right, t.bottom);
-    trail_park(&parked, t.x, t.y);
-    clear_cells(&t);
-  } else {
-    changed = render_active = TRUE;
+  if (scroll) g_clear_pointer(&page_frame, wl_callback_destroy);
+  if (scroll && !park) {
+    // Request the callback before thawing GTK. Invalidate just the
+    // target so even a visually identical page gets a parent commit.
+    GdkWindow *win = gtk_widget_get_window(gtk_widget_get_toplevel(fixed));
+    struct wl_surface *parent = gdk_wayland_window_get_wl_surface(win);
+    if (parent) {
+      t.scroll_time = g_get_monotonic_time();
+      page_frame = wl_surface_frame(parent);
+      wl_callback_add_listener(page_frame, &pages, NULL);
+      gtk_widget_queue_draw_area(fixed, t.x, t.y, t.w, t.h);
+    }
   }
+  pthread_mutex_lock(&lock);
+  if (park || scroll) {
+    // Discard any momentum in the old coordinate system, preserving
+    // the original cursor shape even when a bar changes to a box.
+    const struct target *origin = park ? &t : &latest;
+    trail_init(&parked, origin->w, origin->h);
+    parked.kitty = origin->kitty;
+    trail_shape(&parked, origin->left, origin->top, origin->right, origin->bottom);
+    trail_park(&parked, from_x, from_y);
+  }
+  if (park) clear_cells(&t);
+  clear_cells(&latest);
   latest = t;
+  changed = !park && !page_frame;
+  gboolean cancel = !changed && render_active && !interrupted;
+  if (changed) render_active = TRUE;
+  if (cancel) interrupted = TRUE;
+  gboolean wake_worker = changed || cancel;
   pthread_mutex_unlock(&lock);
-  if (!first) notify_worker();
+  if (wake_worker) notify_worker();
   return e->intern(e, "t");
 }
 
@@ -610,6 +651,7 @@ static emacs_value Fmove(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) 
 // for a compositor callback here. The worker detaches the old buffer.
 static emacs_value Finterrupt(emacs_env *e, ptrdiff_t n, emacs_value *args, void *d) {
   if (running) {
+    g_clear_pointer(&page_frame, wl_callback_destroy);
     pthread_mutex_lock(&lock);
     clear_cells(&latest);
     latest = (struct target){0};
@@ -645,7 +687,7 @@ emacs_module_init (struct emacs_runtime *rt)
   defun (env, "trail--freeze", 0, 0, Ffreeze);
   defun (env, "trail--thaw", 0, 0, Fthaw);
   defun (env, "trail--save-cell", 4, 4, Fsave);
-  defun (env, "trail--move", 10, 11, Fmove);
+  defun (env, "trail--move", 10, 13, Fmove);
   defun (env, "trail--interrupt", 0, 0, Finterrupt);
   defun (env, "trail--stop", 0, 0, Fstop);
   emacs_value feature = env->intern(env, "trail-native");

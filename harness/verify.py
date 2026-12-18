@@ -81,6 +81,7 @@ def verify(root):
     requested = [float(e[0]) for e in events]
     assert sum(int(e[-1]) for e in events if e[2] == 'gc') >= 12
     records = [[] for _ in events]
+    pages = {}
     times = []
     ordinary = left = right = None
     wrong = []
@@ -95,6 +96,13 @@ def verify(root):
         dt = (t-requested[i])*1000
         # The test uses no saturated reds except the opaque cursor.
         box = im.getchannel(0).point([0]*255+[255]).getbbox()
+        if kind in ('before-scroll', 'forward-scroll', 'backward-scroll',
+                    'scroll-only', 'same-row-scroll', 'end-jump', 'start-jump'):
+            # Include the translucent tip. The page marker is in column
+            # 84, outside the trail, and changes with the window start.
+            _, green, blue = im.split()
+            trail = ImageChops.subtract(blue, green).point([0]*61+[255]*195)
+            pages.setdefault(i, []).append((im.getpixel((854, 2)), trail.getbbox()))
         if i == 0 and dt > 100:
             left = im
         if i == 1 and dt > 100:
@@ -169,6 +177,23 @@ def verify(root):
             assert any(b and b[0] == 8 and b[2] > 350 for t,b,d in rows)
         if kind in ('scroll', 'disable'):
             assert rows[-1][1][:2] == (x,y)
+        if i in pages and kind != 'before-scroll':
+            old_page, old_cursor = pages[i-1][-1]
+            page, cursor = pages[i][-1]
+            # The block excludes the test's single pixel of line spacing.
+            assert page != old_page and cursor == (x, y, x+w, y+h-1), kind
+            # A cursor from the next page must never appear over old text.
+            assert all(b == old_cursor for p, b in pages[i] if p == old_page), kind
+            current = [b for p, b in pages[i] if p == page]
+            if kind == 'scroll-only':
+                assert all(b == cursor for b in current), kind
+            else:
+                # The visible text moves in the opposite direction from
+                # point on the two short jumps. Test the actual pixels.
+                forward = kind in ('forward-scroll', 'same-row-scroll', 'end-jump')
+                edge = 3 if forward else 1
+                assert all(b and b[edge] == cursor[edge] for b in current), (kind, current)
+                assert any(b[3]-b[1] > 2*h for b in current), (kind, current)
         print(f'{kind:15} {len(rows):3} frames   end {rows[-1][1]}')
     describe('native onset (ms)', baseline)
     describe('animated onset (ms)', enabled)

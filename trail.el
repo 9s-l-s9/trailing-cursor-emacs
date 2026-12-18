@@ -12,7 +12,8 @@
 
 (declare-function trail--start "trail-native" (title))
 (declare-function trail--move "trail-native"
-    (x y width height cursor bar duration short-duration strength kitty &optional fade))
+    (x y width height cursor bar duration short-duration strength kitty
+       &optional fade from-x from-y))
 (declare-function trail--freeze "trail-native" ())
 (declare-function trail--thaw "trail-native" ())
 (declare-function trail--save-cell "trail-native" (x y width height))
@@ -60,6 +61,10 @@ At zero all corners move together.  At one the leading corner snaps."
 (defvar trail--last nil)
 (defvar trail--text-buffer nil)
 (defvar trail--text-tick nil)
+(defvar trail--window nil)
+(defvar trail--point nil)
+(defvar trail--start-pos nil)
+(defvar trail--vscroll nil)
 (defvar trail--busy nil)
 (defvar trail--timer nil)
 (defvar trail--state nil)
@@ -69,7 +74,8 @@ At zero all corners move together.  At one the leading corner snaps."
   (when (and trail--frame (or (null frame) (eq frame trail--frame)))
     (trail--stop)
     (setq trail--frame nil trail--last nil trail--shape nil
-          trail--text-buffer nil trail--text-tick nil)))
+          trail--text-buffer nil trail--text-tick nil
+          trail--window nil trail--point nil trail--start-pos nil trail--vscroll nil)))
 
 (defun trail--attach (frame)
   ;; GTK doesn't expose the Emacs frame object through the module API.
@@ -124,13 +130,31 @@ At zero all corners move together.  At one the leading corner snaps."
           (+ (window-pixel-top win) (aref cursor 2))
           width (aref cursor 4))))
 
-(defun trail--send (frame win rect shape bar)
+(defun trail--scroll-origin (win rect)
+  ;; A forward jump can land *above* the old screen row after recentering.
+  ;; Locate the old point in the new view, or enter from the edge it left.
+  ;; Scrolling without moving point should not animate at all.
+  (if (= trail--point (window-point win))
+      (list (car rect) (cadr rect))
+    (let* ((edges (window-inside-pixel-edges win))
+           (top (nth 1 edges))
+           (bottom (max top (- (nth 3 edges) (nth 3 trail--last))))
+           (above (< trail--point (window-start win)))
+           (pos (and (not above) (<= trail--point (point-max))
+                     (pos-visible-in-window-p trail--point win t))))
+      (if pos
+          (list (+ (car edges) (car pos))
+                (max top (min bottom (+ (window-pixel-top win) (cadr pos)))))
+        (list (car trail--last) (if above top bottom))))))
+
+(defun trail--send (frame win rect shape bar origin)
   (let ((args (append rect (list (trail--rgb (frame-parameter frame 'cursor-color))
                                  bar (float (max 0 trail-animation-length))
                                  (float (max 0 trail-short-animation-length))
                                  (float (max 0 (min 1 trail-size)))
                                  (eq trail-style 'kitty)
-                                 (float (max 0 (min 1 trail-fade)))))))
+                                 (float (max 0 (min 1 trail-fade))))
+                       origin)))
     (unless trail--frame (trail--attach frame))
     (when trail--frame
       (when (or bar (and trail--last (eq trail-style 'neovide))) (trail--save-text win rect))
@@ -176,12 +200,22 @@ At zero all corners move together.  At one the leading corner snaps."
      ;; A blink can briefly reduce the width to zero.
      ((or (<= (aref cursor 3) 0) (<= (aref cursor 4) 0)) nil)
      (t
-      (setq trail--text-buffer (window-buffer win)
-            trail--text-tick (buffer-chars-modified-tick trail--text-buffer))
       (let* ((bar (not (eq (if (consp shape) (car shape) shape) 'box)))
-             (rect (trail--rect win cursor bar)))
-        (unless (and (equal rect trail--last) (equal shape trail--shape))
-          (trail--send frame win rect shape bar)))))))
+             (rect (trail--rect win cursor bar))
+             (buf (window-buffer win))
+             (tick (buffer-chars-modified-tick buf))
+             (start (window-start win))
+             (vscroll (window-vscroll win t))
+             (origin (and trail--last (eq win trail--window)
+                          (eq buf trail--text-buffer) (equal tick trail--text-tick)
+                          (or (/= start trail--start-pos) (/= vscroll trail--vscroll))
+                          (with-current-buffer buf (trail--scroll-origin win rect)))))
+        (unless (and (not origin) (equal rect trail--last) (equal shape trail--shape))
+          (trail--send frame win rect shape bar origin))
+        (when trail--frame
+          (setq trail--text-buffer buf trail--text-tick tick
+                trail--window win trail--point (window-point win)
+                trail--start-pos start trail--vscroll vscroll)))))))
 
 (defun trail--update (&optional redisplay-first)
   (when (and trail-mode (not trail--busy))
