@@ -17,7 +17,7 @@ Revisions analysed (from `research/sources.md`):
 Evidence classes follow `research/contracts.md`. Everything in sections 1–6 is
 an **observation** (read from the pinned source) unless explicitly labelled
 **derivation** (algebra applied to an observation), **simulation** (produced by
-`sim/neovide_trail.py`, which is a port of the source, not a run of Neovide) or
+`sim/neovide-trail.el`, which is a port of the source, not a run of Neovide) or
 **hypothesis**. **Nothing here is a measurement.** Neovide and Kitty were not
 built, installed or executed; `command -v neovide kitty nvim` returns nothing on
 the investigation machine.
@@ -326,7 +326,7 @@ pub fn update(&mut self, dt: f32, animation_length: f32) -> bool {
 `ẋ(t) = e^{−ωt}(b − ωa − ωbt)`. Lines 109-115 are exactly those two
 expressions. So the implementation is *not* an approximation of the analytic
 solution — it *is* the analytic solution, re-evaluated each step from the
-current state. `sim/neovide_trail.py --self-test` confirms the discrete
+current state. `sim/neovide-trail.el --self-test` confirms the discrete
 sequence equals `p(t) = (a + bt)e^{−ωt}` to 1e-9 relative.
 
 The same struct also drives Neovide's smooth scrolling
@@ -687,16 +687,16 @@ per §1.7 it is entered ~0.5 s after a long jump.
 
 ## 4. Numeric oracle
 
-`research/reference/sim/neovide_trail.py` is a line-by-line port of the code
+`research/reference/sim/neovide-trail.el` is a line-by-line port of the code
 cited in §2, with each function carrying the source line it came from. Its
 header states what it reproduces exactly and what it simplifies (f64 vs f32;
 ideal frame period rather than the catch-up clock; no VFX/blink/scroll/window
 animation; the `fract`/`round` assumption of §8).
 
-`python3 neovide_trail.py --self-test` asserts that the discrete stepping equals
-the continuous closed form to 1e-9 relative, which is the check that the port
-did not silently invent a different integrator. It also prints the 9.16 %
-figure that contradicts the source comment.
+`emacs -Q --script neovide-trail.el --self-test` asserts that the discrete
+stepping equals the continuous closed form to 1e-9 relative, which is the check
+that the port did not silently invent a different integrator. It also prints
+the 9.16 % figure that contradicts the source comment.
 
 Full output: `sim/oracle-tables.txt` (snapped) and
 `sim/oracle-tables-unsnapped.txt`. Per-sub-step CSV at 120 Hz:
@@ -1045,8 +1045,8 @@ NEOVIDE_BIN=/path/to/neovide \
 guix shell neovim font-dejavu -- \
   research/reference/configs/fixtures/neovide-fixture.sh interrupted-jump
 
-# Numeric oracle — stdlib only, no numpy, no guix shell needed.
-python3 research/reference/sim/neovide_trail.py --self-test --csv out/
+# Numeric oracle — plain Emacs, no guix shell needed.
+emacs -Q --script research/reference/sim/neovide-trail.el --self-test --csv out/
 ```
 
 Capture tooling is deliberately absent: `harness/` and `research/validation/`
@@ -1075,7 +1075,7 @@ Ordered by how much they block downstream work.
    (`x − x.trunc()`) and `f32::round` (half away from zero). If glamour uses
    floor-based fract, sub-pixel behaviour for negative coordinates differs.
    Only affects sub-pixel placement, never the trajectory. Run
-   `sim/neovide_trail.py --no-snap` to see the unsnapped trajectory.
+   `sim/neovide-trail.el --no-snap` to see the unsnapped trajectory.
 4. **Real display refresh rate is unknown** (`research/contracts.md` environment
    pin). §2.4 shows the animation clock's nominal rate comes from
    `winit`'s `refresh_rate_millihertz()`, which on Wayland may be `None` and

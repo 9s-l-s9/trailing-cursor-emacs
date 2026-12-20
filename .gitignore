@@ -24,7 +24,7 @@
 !/research/reference/specification.md
 !/research/reference/sim/
 /research/reference/sim/*
-!/research/reference/sim/neovide_trail.py
+!/research/reference/sim/neovide-trail.el
 !/research/reference/sim/oracle/
 __pycache__/
 /harness/analyze.py

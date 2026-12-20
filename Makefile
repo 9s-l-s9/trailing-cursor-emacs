@@ -13,8 +13,11 @@ trail-native.so: $(NATIVE_DEPS)
 check-model:
 	$(CC) $(CFLAGS) -Wall -o .trail-check $(MODEL)/oracle_check.c $(MODEL)/trail_anim.c -lm
 	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
-	  ./.trail-check "$$dir"; for f in research/reference/sim/oracle/*.csv; do \
-	    tr -d '\r' < "$$f" | diff -u - "$$dir/$${f##*/}"; done
+	  ./.trail-check "$$dir"; \
+	  emacs -Q --script research/reference/sim/neovide-trail.el --self-test --csv "$$dir/el" >/dev/null; \
+	  for f in research/reference/sim/oracle/*.csv; do \
+	    tr -d '\r' < "$$f" | diff -u - "$$dir/$${f##*/}"; \
+	    tr -d '\r' < "$$f" | diff -u - "$$dir/el/$${f##*/}"; done
 
 .PHONY: check-region
 check-region: harness/region.c $(NATIVE_DEPS)
@@ -42,5 +45,5 @@ dist: check
 	  COPYING README.md trail.el trail-native.c demo/preview.gif demo/preview.mp4 demo/fade.mp4 demo/fade.gif \
 	  $(addprefix $(MODEL)/,trail_anim.c trail_anim.h oracle_check.c LICENSE.neovide) \
 	  $(addprefix harness/,region.c compare.el preview.el typing.el keys.el lifecycle.el smoke.el smoke.py verify.el verify.py record.sh) \
-	  research/reference/specification.md research/reference/sim/neovide_trail.py \
+	  research/reference/specification.md research/reference/sim/neovide-trail.el \
 	  research/reference/sim/oracle/*.csv
