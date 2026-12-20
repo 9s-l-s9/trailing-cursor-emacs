@@ -32,11 +32,22 @@ check: trail-native.so check-model check-region
 preview: trail-native.so
 	emacs -Q -L . -l trail.el -l harness/preview.el
 
-check-gui: check
-	python3 harness/smoke.py
+HARNESS_ELC = harness/trail-pixels.elc harness/check-gui.elc harness/check-recording.elc
+HARNESS = emacs -Q --batch -L harness --eval '(setq load-prefer-newer t)'
+harness/%.elc: harness/%.el harness/trail-pixels.el
+	$(HARNESS) --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $<
+
+check-gui: check $(HARNESS_ELC)
+	$(HARNESS) -l check-gui
+
+.PHONY: check-recording
+check-recording: trail-native.so $(HARNESS_ELC)
+	@set -e; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	  harness/record.sh "$$dir/motion"; $(HARNESS) -l check-recording "$$dir/motion"; \
+	  harness/record.sh "$$dir/typing" harness/typing.el; $(HARNESS) -l check-recording "$$dir/typing"
 
 clean:
-	rm -f .trail-check .trail-region trail.elc trail-native.so
+	rm -f .trail-check .trail-region trail.elc trail-native.so $(HARNESS_ELC)
 
 .PHONY: dist
 dist: check
@@ -44,6 +55,7 @@ dist: check
 	  Makefile guix.scm manifest.scm .guix-channel guix-channel/trail/packages.scm \
 	  COPYING README.md trail.el trail-native.c demo/preview.gif demo/preview.mp4 demo/fade.mp4 demo/fade.gif \
 	  $(addprefix $(MODEL)/,trail_anim.c trail_anim.h oracle_check.c LICENSE.neovide) \
-	  $(addprefix harness/,region.c compare.el preview.el typing.el keys.el lifecycle.el smoke.el smoke.py verify.el verify.py record.sh) \
+	  $(addprefix harness/,region.c clock-offset.c compare.el preview.el typing.el keys.el lifecycle.el \
+	    smoke.el verify.el trail-pixels.el check-gui.el check-recording.el record.sh) \
 	  research/reference/specification.md research/reference/sim/neovide-trail.el \
 	  research/reference/sim/oracle/*.csv

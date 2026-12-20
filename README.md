@@ -54,6 +54,7 @@ guix shell -m manifest.scm
 make preview     # Run from the working tree
 make check       # Motion, rendering and Lisp checks
 make check-gui   # Also test input and scaling in a private headless Sway
+make check-recording  # Record motion and typing there, check every frame
 ```
 
 For build tools alone, use `guix shell -D -f guix.scm`. Without Guix,

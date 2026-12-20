@@ -7,4 +7,4 @@
 (concatenate-manifests
  (list (package->development-manifest emacs-trail)
        (specifications->manifest
-        '("sway" "grim" "wtype" "python" "python-pillow" "font-dejavu"))))
+        '("sway" "grim" "wtype" "wf-recorder" "ffmpeg" "font-dejavu"))))

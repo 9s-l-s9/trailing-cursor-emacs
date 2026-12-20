@@ -1,4 +1,4 @@
-;;; verify.el --- Real display moves for verify.py -*- lexical-binding: t; -*-
+;;; verify.el --- Real display moves for check-recording.el -*- lexical-binding: t; -*-
 (require 'trail)
 (setq trail-style 'neovide)
 (menu-bar-mode -1)

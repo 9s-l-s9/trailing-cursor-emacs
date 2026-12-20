@@ -4,6 +4,7 @@
 /STATUS.md
 /trail-native.so
 /trail.elc
+/harness/*.elc
 /.trail-check
 /.trail-region
 /trail-*.tar.gz
@@ -26,7 +27,6 @@
 /research/reference/sim/*
 !/research/reference/sim/neovide-trail.el
 !/research/reference/sim/oracle/
-__pycache__/
 /harness/analyze.py
 /harness/capture.sh
 /harness/fixtures.el

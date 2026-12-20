@@ -15,9 +15,11 @@ pids=()
 cleanup() {
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
   wait || true
+  rm -f "$runtime/clock-offset"
   rmdir "$runtime" 2>/dev/null || true
 }
 trap cleanup EXIT
+${CC:-gcc} -O2 -o "$runtime/clock-offset" harness/clock-offset.c
 cat > "$TRAIL_TEST/config" <<END
 xwayland disable
 default_border none
@@ -45,7 +47,7 @@ timeout 30 emacs -Q -L . -l trail -l "$driver" "${extra[@]}" >"$TRAIL_TEST/test.
 editor=$!
 pids+=("$editor")
 sleep .4
-python3 -c 'import time; print(time.time()-time.monotonic())' >"$TRAIL_TEST/offset"
+"$runtime/clock-offset" >"$TRAIL_TEST/offset"
 WAYLAND_DEBUG=client wf-recorder -y -D -c libx264rgb -p threads=1 -p preset=ultrafast \
   -p crf=0 -f "$TRAIL_TEST/raw.mkv" >"$TRAIL_TEST/wf.log" 2>&1 &
 recorder=$!
